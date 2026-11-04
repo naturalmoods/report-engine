@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -10,7 +10,8 @@ import { openDb } from "../src/core/db.ts";
 import type { BackupStore } from "../src/delivery/r2.ts";
 import { alertDowntime, alertFailures, alertStale, baseline, draftsMessage } from "../src/notify/alerts.ts";
 import { clip, notify } from "../src/notify/telegram.ts";
-import { parseAiText, pollBot } from "../src/notify/bot.ts";
+import { aiFromPage, parseAiText, pollBot } from "../src/notify/bot.ts";
+import { generateReport } from "../src/report/index.ts";
 
 const ENV = { TELEGRAM_BOT_TOKEN: "tok-123456", TELEGRAM_CHAT_ID: "42" };
 const sent: any[] = [];
@@ -140,6 +141,13 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   // Forged data: unknown client, bad month.
   out = await round(press("yes:mas-kft:2026-10"), press("yes:a-kft:2026-13"));
   assert.ok(out.every((m) => m.text.includes("nincs ilyen riport")));
+  // A draft made before ai.json: the text comes from the AI block of index.html (escaped characters back).
+  const page = await generateReport({ db, env: {} }, { ...c, domain: "a.hu" }, "2026-10", { outDir, now: new Date(), ai: { summary: `Régi "rész" & <b>`, workItems: ["Egy"], suggestions: ["Javaslat"] } });
+  rmSync(join(outDir, "a-kft", "2026-10", "ai.json"));
+  assert.deepEqual(aiFromPage(readFileSync(page, "utf8")), { summary: `Régi "rész" & <b>`, workItems: ["Egy"], suggestions: ["Javaslat"] });
+  out = await round(press("edt:a-kft:2026-10"));
+  assert.ok(out[0].text.includes(`Összefoglaló:\nRégi "rész" & <b>\n\nA hónap munkái:\n- Egy\n\nJavaslatok:\n- Javaslat`) && !out[0].text.includes("nincs elmentett"));
+  writeFileSync(join(outDir, "a-kft", "2026-10", "ai.json"), JSON.stringify({ summary: "Régi összefoglaló.", workItems: ["Frissítés"], suggestions: [] }));
   // edt: the stored text as a forced-reply message; the reply regenerates the report.
   out = await round(press("edt:a-kft:2026-10"));
   assert.deepEqual(out[0].reply_markup, { force_reply: true });

@@ -51,6 +51,17 @@ export function parseAiText(text: string): AiText {
   return r.data;
 }
 
+// shortcut: drafts made before ai.json existed (until 2026-11) have the text only in the rendered page; this reads the AI block
+// of index.html back (format of aiBlock in src/report/index.ts). Delete once those reports are sent.
+const UNESC: Record<string, string> = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'" };
+export function aiFromPage(page: string): AiText | undefined {
+  const block = /<section class="ai">([\s\S]*?)<\/section>/.exec(page)?.[1];
+  if (!block) return undefined;
+  const un = (s: string) => s.replace(/&(amp|lt|gt|quot|#39);/g, (m) => UNESC[m]);
+  const list = (h: string) => [...(new RegExp(`<h3>${h}</h3><ul>([\\s\\S]*?)</ul>`).exec(block)?.[1] ?? "").matchAll(/<li>([\s\S]*?)<\/li>/g)].map((m) => un(m[1]));
+  return { summary: un(/<p>([\s\S]*?)<\/p>/.exec(block)?.[1] ?? ""), workItems: list("A hónap munkái"), suggestions: list("Javaslatok") };
+}
+
 export async function pollBot(bot: Bot, deps: TgDeps & { timeout?: number } = {}): Promise<void> {
   const { db, clients } = bot;
   const chatId = sourceEnv("telegram", deps.env).TELEGRAM_CHAT_ID;
@@ -96,10 +107,15 @@ export async function pollBot(bot: Bot, deps: TgDeps & { timeout?: number } = {}
       await say(r === "sent" ? `${client.name} ${t.month}: kiküldve ${client.recipients.length} címzettnek.` : `${client.name} ${t.month}: már ki van küldve.`);
     } else if (action === "edt") {
       if (t.status !== "draft") return void (await say(`${client.name} ${t.month}: már jóvá van hagyva, nem szerkeszthető.`));
+      const dir = join(bot.outDir, client.id, t.month);
       let ai: AiText | undefined;
       try {
-        ai = JSON.parse(readFileSync(join(bot.outDir, client.id, t.month, "ai.json"), "utf8"));
-      } catch {} // no stored text (without --live, failed, or made before ai.json existed): an empty template
+        ai = JSON.parse(readFileSync(join(dir, "ai.json"), "utf8"));
+      } catch {
+        try {
+          ai = aiFromPage(readFileSync(join(dir, "index.html"), "utf8"));
+        } catch {} // no AI text (without --live, or failed): an empty template
+      }
       const note = ai ? "" : "\nEhhez a riporthoz nincs elmentett szöveg: az előnézetből másold át, vagy írd meg újra.";
       await say(`${EDIT} ${client.id} ${t.month}\nMásold ki, írd át, és küldd vissza válaszként erre az üzenetre. A fejléceket hagyd meg, a pontok „-” jellel kezdődjenek.${note}\n\n${formatAiText(ai ?? { summary: "", workItems: [], suggestions: [] })}`, { force_reply: true });
     }
