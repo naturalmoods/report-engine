@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Client } from "../core/config.ts";
 import type { Db } from "../core/db.ts";
 import { sourceEnv } from "../core/env.ts";
+import { log } from "../core/log.ts";
 import { approve, send, type Deps } from "../delivery/flow.ts";
 import { AiText } from "../report/ai.ts";
 import { draftsMessage, reportButtons } from "./alerts.ts";
@@ -142,8 +143,9 @@ export async function pollBot(bot: Bot, deps: TgDeps & { timeout?: number } = {}
       if (u.message && ours(u.message)) await (u.message.reply_to_message?.text?.startsWith(EDIT) ? edited(u.message) : pending());
       const q = u.callback_query;
       if (!q) continue;
-      // Without an answer the button keeps spinning in the app.
-      await tgCall("answerCallbackQuery", { callback_query_id: q.id }, deps);
+      // Without an answer the button keeps spinning in the app. A failed answer (a press older than Telegram's answer window,
+      // e.g. made during a deploy) must not stop the action itself.
+      await tgCall("answerCallbackQuery", { callback_query_id: q.id }, deps).catch((e) => log("warn", "gombnyomás-nyugta nem ment el", { reason: (e as Error).message }));
       if (ours(q.message)) await press(q.data ?? "");
     } catch (e) {
       await say(`report-engine, Telegram-parancs: ${(e as Error).message}`);

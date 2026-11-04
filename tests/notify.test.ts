@@ -108,11 +108,12 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   const regenerate = async (_c: any, month: string, ai: any) => (regenerated.push(ai), `https://r.example.hu/preview/RND/${month}`);
   writeFileSync(join(outDir, "a-kft", "2026-10", "ai.json"), JSON.stringify({ summary: "Régi összefoglaló.", workItems: ["Frissítés"], suggestions: [] }));
   const calls: { method: string; body: any }[] = [];
-  let queue: any[] = [];
+  let queue: any[] = [], failAnswer = false;
   const tg = (async (url: string, init: any) => {
     const method = url.split("/").at(-1)!, body = JSON.parse(init.body);
     calls.push({ method, body });
     const result = method === "getUpdates" && body.timeout ? queue : true;
+    if (method === "answerCallbackQuery" && failAnswer) return { ok: false, status: 400, json: async () => ({ ok: false, description: "Bad Request: query is too old" }) };
     return { ok: true, status: 200, json: async () => ({ ok: true, result }) };
   }) as any;
   const round = async (...updates: any[]) => {
@@ -133,8 +134,10 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   assert.equal(out.length, 0);
   assert.ok(calls.some((x) => x.method === "answerCallbackQuery"));
   assert.equal(mails.length, 0);
-  // ask: confirmation with recipients, nothing sent yet.
+  // ask: confirmation with recipients, nothing sent yet. A failed answerCallbackQuery (old press) does not stop it.
+  failAnswer = true;
   out = await round(press("ask:a-kft:2026-10"));
+  failAnswer = false;
   assert.match(out[0].text, /A Kft 2026-10: jóváhagyom és kiküldöm ide: a@teszt\.hu\?/);
   assert.equal(out[0].reply_markup.inline_keyboard[0][0].callback_data, "yes:a-kft:2026-10");
   assert.equal(mails.length, 0);

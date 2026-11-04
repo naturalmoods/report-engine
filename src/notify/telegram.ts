@@ -23,7 +23,14 @@ export async function tgCall(method: string, body: object, deps: TgDeps = {}, ti
     body: JSON.stringify(body),
     signal: AbortSignal.timeout(timeoutMs),
   });
-  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  if (!res.ok) {
+    // Telegram's own reason (e.g. "query is too old"); it never contains the token.
+    let why = "";
+    try {
+      why = ((await res.json()) as { description?: string }).description ?? "";
+    } catch {}
+    throw new Error(`${method}: HTTP ${res.status}${why && ` (${why})`}`);
+  }
   return res;
 }
 
