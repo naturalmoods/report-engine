@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync } from "node:zlib";
@@ -10,6 +10,7 @@ import { openDb } from "../src/core/db.ts";
 import type { BackupStore } from "../src/delivery/r2.ts";
 import { alertDowntime, alertFailures, alertStale, baseline, draftsMessage } from "../src/notify/alerts.ts";
 import { clip, notify } from "../src/notify/telegram.ts";
+import { pollBot } from "../src/notify/bot.ts";
 
 const ENV = { TELEGRAM_BOT_TOKEN: "tok-123456", TELEGRAM_CHAT_ID: "42" };
 const sent: any[] = [];
@@ -87,8 +88,65 @@ test("dead-man és leállás-üzenet, draft-üzenet előnézeti linkkel", async 
   db.prepare("INSERT INTO reports (client_id, month, status) VALUES ('a-kft', '2026-09', 'draft')").run();
   db.prepare("INSERT INTO source_state (client_id, source, key, value) VALUES ('a-kft', 'delivery', 'preview:2026-09', 'RND')").run();
   const m = draftsMessage(db, [c, { ...c, id: "b", name: "B" }], "2026-09", "https://r.example.hu/");
-  assert.ok(m!.includes("A Kft: https://r.example.hu/preview/RND/index.html") && !m!.includes("B:"));
+  assert.ok(m!.text.includes("A Kft: https://r.example.hu/preview/RND/index.html") && !m!.text.includes("B:"));
+  assert.deepEqual(m!.buttons, [[{ text: "Jóváhagyás és küldés: A Kft", callback_data: "ask:a-kft:2026-09" }]]);
   assert.equal(draftsMessage(db, [{ ...c, id: "b" }], "2026-09", undefined), undefined);
+});
+
+test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, idegen chat és hamis adat kiszűrve", async () => {
+  const db = openDb(":memory:");
+  db.prepare("INSERT INTO reports (client_id, month, status) VALUES ('a-kft', '2026-10', 'draft')").run();
+  const c = { id: "a-kft", name: "A Kft", enabled: true, sources: {}, recipients: [{ name: "A", email: "a@teszt.hu" }] } as any;
+  const outDir = mkdtempSync(join(tmpdir(), "bot-"));
+  mkdirSync(join(outDir, "a-kft", "2026-10"), { recursive: true });
+  writeFileSync(join(outDir, "a-kft", "2026-10", "email.json"), JSON.stringify({ subject: "S", html: "{{URL}}", text: "{{URL}}" }));
+  writeFileSync(join(outDir, "a-kft", "2026-10", "index.html"), "<p>riport</p>");
+  const mails: any[] = [];
+  const sendDeps = () => ({ db, outDir, store: { put: async () => {} }, mailer: { send: async (m: any) => void mails.push(m) }, from: "f@x.hu", baseUrl: "https://r.example.hu" });
+  const calls: { method: string; body: any }[] = [];
+  let queue: any[] = [];
+  const tg = (async (url: string, init: any) => {
+    const method = url.split("/").at(-1)!, body = JSON.parse(init.body);
+    calls.push({ method, body });
+    const result = method === "getUpdates" && body.timeout ? queue : true;
+    return { ok: true, status: 200, json: async () => ({ ok: true, result }) };
+  }) as any;
+  const round = async (...updates: any[]) => {
+    calls.length = 0;
+    queue = updates.map((u, i) => ({ update_id: 100 + i, ...u }));
+    await pollBot(db, [c], sendDeps as any, "https://r.example.hu", { env: ENV, fetch: tg, timeout: 1 });
+    return calls.filter((x) => x.method === "sendMessage").map((x) => x.body);
+  };
+  const press = (data: string, chat = 42) => ({ callback_query: { id: `q-${data}`, data, message: { chat: { id: chat } } } });
+
+  // Any message: the pending list with the button; updates are confirmed before handling.
+  let out = await round({ message: { chat: { id: 42 }, text: "riportok" } });
+  assert.equal(calls[1].method, "getUpdates");
+  assert.equal(calls[1].body.offset, 101);
+  assert.deepEqual(out[0].reply_markup.inline_keyboard, [[{ text: "Jóváhagyás és küldés: A Kft", callback_data: "ask:a-kft:2026-10" }]]);
+  // Foreign chat: answered (no spinner), otherwise ignored; a foreign message gets no answer.
+  out = await round(press("yes:a-kft:2026-10", 99), { message: { chat: { id: 99 }, text: "x" } });
+  assert.equal(out.length, 0);
+  assert.ok(calls.some((x) => x.method === "answerCallbackQuery"));
+  assert.equal(mails.length, 0);
+  // ask: confirmation with recipients, nothing sent yet.
+  out = await round(press("ask:a-kft:2026-10"));
+  assert.match(out[0].text, /A Kft 2026-10: jóváhagyom és kiküldöm ide: a@teszt\.hu\?/);
+  assert.equal(out[0].reply_markup.inline_keyboard[0][0].callback_data, "yes:a-kft:2026-10");
+  assert.equal(mails.length, 0);
+  // Forged data: unknown client, bad month.
+  out = await round(press("yes:mas-kft:2026-10"), press("yes:a-kft:2026-13"));
+  assert.ok(out.every((m) => m.text.includes("nincs ilyen riport")));
+  // yes: approve + send; a second press does not send again.
+  out = await round(press("yes:a-kft:2026-10"), press("yes:a-kft:2026-10"));
+  assert.equal(mails.length, 1);
+  assert.deepEqual(mails[0].to, ["a@teszt.hu"]);
+  assert.equal(db.prepare("SELECT status FROM reports").pluck().get(), "sent");
+  assert.match(out[0].text, /kiküldve 1 címzettnek/);
+  assert.match(out[1].text, /már ki van küldve/);
+  // Nothing pending.
+  out = await round({ message: { chat: { id: 42 }, text: "riportok" } });
+  assert.match(out[0].text, /nincs kiküldésre váró riport/);
 });
 
 const names = (days: string[]) => days.map(backupKey);

@@ -17,6 +17,7 @@ import { r2Backups, r2Storage } from "../delivery/r2.ts";
 import { restoreBackup, runBackup } from "../core/backup.ts";
 import { alertAiAccess, alertDowntime, alertFailures, alertStale, baseline, crashMessage, draftsMessage, maxEventId } from "../notify/alerts.ts";
 import { notify } from "../notify/telegram.ts";
+import { pollBot } from "../notify/bot.ts";
 
 // Bad config file: a runs error (source 'config', client_id = file name), so the hourly throttled aggregate alert carries it;
 // the valid clients keep running. Called after baseline(), before alertFailures.
@@ -190,7 +191,7 @@ if (command === "status") {
   if (!values["dry-run"]) {
     await alertFailures(db, "report", since);
     const drafts = draftsMessage(db, built, month, baseUrl);
-    if (drafts) await notify(drafts);
+    if (drafts) await notify(drafts.text, undefined, drafts.buttons);
   }
   process.exitCode = failed ? 1 : 0;
 } else if (command === "approve" || command === "send") {
@@ -214,6 +215,18 @@ if (command === "status") {
     if (r === "already-sent") console.log(`${client.id} ${month}: már ki van küldve, nem küldöm újra`);
     else if (!dryRun) console.log(`${client.id} ${month}: kiküldve ${client.recipients.length} címzettnek`);
   }
+} else if (command === "bot") {
+  // cli bot (cron: every minute): Telegram buttons for approve + send (src/notify/bot.ts). Without TELEGRAM_* it does nothing;
+  // a Telegram error is only a warning, a failing run every minute would be noise.
+  const env = loadEnv("bot");
+  if (process.env.TELEGRAM_BOT_TOKEN && process.env.TELEGRAM_CHAT_ID) {
+    const db = openDb(env.DATABASE_PATH);
+    const sendDeps = (): Deps => {
+      const e = loadEnv("send");
+      return { db, outDir: e.OUT_DIR, store: r2Storage(e), mailer: postalMailer(e), from: e.EMAIL_FROM, baseUrl: e.REPORT_BASE_URL };
+    };
+    await pollBot(db, loadClients(env.CONFIG_DIR).clients, sendDeps, process.env.REPORT_BASE_URL).catch((e) => log("warn", "telegram-bot hiba", { reason: (e as Error).message }));
+  }
 } else if (command === "backup") {
   // cli backup: SQLite online backup → gzip → R2_BUCKET_BACKUPS/report-engine-YYYY-MM-DD.db.gz, then deletion per the retention rule.
   const env = loadEnv("backup");
@@ -227,6 +240,6 @@ if (command === "status") {
   await restoreBackup(file, env.DATABASE_PATH, !!values.force);
   console.log(`${env.DATABASE_PATH}: visszaállítva (${file})`);
 } else {
-  console.error(`Használat: cli <${["status", "collect", "collect-monthly", "backfill", "uptime", "log", "report", "approve", "send", "backup", "restore"].join("|")}>`);
+  console.error(`Használat: cli <${["status", "collect", "collect-monthly", "backfill", "uptime", "log", "report", "approve", "send", "bot", "backup", "restore"].join("|")}>`);
   process.exitCode = 1;
 }

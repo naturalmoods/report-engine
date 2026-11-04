@@ -9,7 +9,8 @@ Monthly website reports for a web agency's maintenance clients. Collects data da
 ```
 daily        uptime (every 5 min), collect, backup
 4th of month collect-monthly, report --live   → draft + preview email
-manual       approve, send                    → R2 upload + email to the client
+Telegram     button → confirm                 → approve + R2 upload + email to the client
+             (or by hand: approve, send)
 ```
 
 AI text is generated only with `report --live`. The model may not state any number that is not in its input. If it does, it gets one retry, then the report is built without AI text.
@@ -26,7 +27,7 @@ npm run typecheck && npm test
 
 With containers: `docker compose up -d scheduler`, one-off commands: `docker compose run --rm cli <command>`.
 
-Commands: `status`, `collect`, `collect-monthly`, `uptime`, `backfill`, `log`, `report`, `approve`, `send`, `backup`, `restore`.
+Commands: `status`, `collect`, `collect-monthly`, `uptime`, `backfill`, `log`, `report`, `approve`, `send`, `bot`, `backup`, `restore`.
 
 ## Configuration
 

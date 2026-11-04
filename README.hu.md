@@ -9,7 +9,8 @@ Havi weboldal-riport egy webügynökség üzemeltetési csomagos ügyfeleinek. N
 ```
 naponta      uptime (5 percenként), collect, backup
 hó 4-én      collect-monthly, report --live   → draft + előnézet emailben
-kézzel       approve, send                    → R2-feltöltés + email az ügyfélnek
+Telegram     gomb → megerősítés               → jóváhagyás + R2-feltöltés + email az ügyfélnek
+             (vagy kézzel: approve, send)
 ```
 
 Az AI-szöveg csak `report --live`-val készül. A modell nem írhat le olyan számot, ami nincs a bemenetben. Ha mégis megteszi, egyszer újrapróbálja, utána a riport AI-szöveg nélkül készül el.
@@ -26,7 +27,7 @@ npm run typecheck && npm test
 
 Konténerben: `docker compose up -d scheduler`, egyszeri parancs: `docker compose run --rm cli <parancs>`.
 
-Parancsok: `status`, `collect`, `collect-monthly`, `uptime`, `backfill`, `log`, `report`, `approve`, `send`, `backup`, `restore`.
+Parancsok: `status`, `collect`, `collect-monthly`, `uptime`, `backfill`, `log`, `report`, `approve`, `send`, `bot`, `backup`, `restore`.
 
 ## Konfiguráció
 

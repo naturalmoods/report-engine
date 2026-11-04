@@ -11,18 +11,33 @@ export const clip = (text: string, max = MAX): string => {
   return cp.length <= max ? text : `${cp.slice(0, max - 1).join("")}…`;
 };
 
+export type TgDeps = { env?: NodeJS.ProcessEnv; fetch?: typeof fetch };
+export type Keyboard = { text: string; callback_data: string }[][];
+
+// One Bot API call; throws on a missing TELEGRAM_* variable or a non-2xx answer. The token is in the URL, it must not reach a log.
+export async function tgCall(method: string, body: object, deps: TgDeps = {}, timeoutMs = 15_000): Promise<Response> {
+  const env = sourceEnv("telegram", deps.env);
+  const res = await (deps.fetch ?? fetch)(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/${method}`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify(body),
+    signal: AbortSignal.timeout(timeoutMs),
+  });
+  if (!res.ok) throw new Error(`HTTP ${res.status}`);
+  return res;
+}
+
 // Never throws: on missing TELEGRAM_* variables or on error it warns in the log, the command keeps running.
-// The token is in the URL; the log and every text go through the scrubber. True if it was sent.
-export async function notify(text: string, deps: { env?: NodeJS.ProcessEnv; fetch?: typeof fetch } = {}): Promise<boolean> {
+// Every text goes through the scrubber. With buttons: an inline keyboard under the message (src/notify/bot.ts handles the presses). True if it was sent.
+export async function notify(text: string, deps: TgDeps = {}, buttons?: Keyboard): Promise<boolean> {
   try {
     const env = sourceEnv("telegram", deps.env);
-    const res = await (deps.fetch ?? fetch)(`https://api.telegram.org/bot${env.TELEGRAM_BOT_TOKEN}/sendMessage`, {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ chat_id: env.TELEGRAM_CHAT_ID, text: scrub(clip(text)), disable_web_page_preview: true }),
-      signal: AbortSignal.timeout(15_000),
-    });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
+    await tgCall("sendMessage", {
+      chat_id: env.TELEGRAM_CHAT_ID,
+      text: scrub(clip(text)),
+      disable_web_page_preview: true,
+      ...(buttons && { reply_markup: { inline_keyboard: buttons } }),
+    }, deps);
     return true;
   } catch (e) {
     log("warn", "telegram-üzenet nem ment el", { reason: (e as Error).message });

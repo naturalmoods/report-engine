@@ -42,6 +42,8 @@ const byCommand: Record<string, Group[]> = {
   report: [],
   approve: [],
   send: ["email", "r2", "reports"],
+  // Telegram is optional (without it the command does nothing); the send variables are requested only when a send is confirmed.
+  bot: [],
   // The preview send after report; the cli skips it on a missing variable (with a warning), it does not fail.
   preview: ["email", "previewTo", "r2", "reports"],
   status: [],

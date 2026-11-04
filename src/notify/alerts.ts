@@ -3,7 +3,7 @@ import type { Db } from "../core/db.ts";
 import { staleSources } from "../core/health.ts";
 import { previewUrl } from "../delivery/flow.ts";
 import { registry } from "../sources/registry.ts";
-import { notify } from "./telegram.ts";
+import { notify, type Keyboard } from "./telegram.ts";
 
 type Deps = Parameters<typeof notify>[1];
 export type Failure = { client_id: string; source: string; error: string };
@@ -61,12 +61,15 @@ export const alertAiAccess = (db: Db, sinceEventId: number, deps?: Deps) => aler
 
 export const maxEventId = (db: Db): number => db.prepare("SELECT coalesce(max(id), 0) FROM events").pluck().get() as number;
 
-// After the report: drafts awaiting approval per client with the preview link (one message).
-export function draftsMessage(db: Db, clients: Client[], month: string, baseUrl: string | undefined): string | undefined {
-  const drafts = clients.filter((c) => db.prepare("SELECT status FROM reports WHERE client_id = ? AND month = ?").pluck().get(c.id, month) === "draft");
+// After the report (and on any message to the bot): reports awaiting approval or sending, with the preview link and a
+// "Jóváhagyás és küldés" button per client (src/notify/bot.ts asks for confirmation before sending).
+export function draftsMessage(db: Db, clients: Client[], month: string, baseUrl: string | undefined): { text: string; buttons: Keyboard } | undefined {
+  const drafts = clients.filter((c) => ["draft", "approved"].includes(db.prepare("SELECT status FROM reports WHERE client_id = ? AND month = ?").pluck().get(c.id, month) as string));
   if (!drafts.length) return undefined;
-  const line = (c: Client) => `- ${c.name}: ${(baseUrl && previewUrl(db, baseUrl, c.id, month)) || "nincs előnézeti link"}  (jóváhagyás: approve ${c.id} ${month})`;
-  return `report-engine: ${month} draftok jóváhagyásra várnak\n${drafts.map(line).join("\n")}`;
+  const line = (c: Client) => `- ${c.name}: ${(baseUrl && previewUrl(db, baseUrl, c.id, month)) || "nincs előnézeti link"}`;
+  // callback_data is 1-64 bytes (Bot API); a longer client id gets no button, rather than the whole message failing.
+  const buttons = drafts.map((c) => [{ text: `Jóváhagyás és küldés: ${c.name}`, callback_data: `ask:${c.id}:${month}` }]).filter(([b]) => Buffer.byteLength(b.callback_data) <= 64);
+  return { text: `report-engine: ${month} riportok kiküldésre várnak\n${drafts.map(line).join("\n")}`, buttons };
 }
 
 export const crashMessage = (command: string, e: unknown): string => `report-engine, ${command}: a parancs leállt: ${first(e instanceof Error ? e.message : String(e))}`;

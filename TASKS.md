@@ -14,6 +14,7 @@
 - [x] Cloudflare Web Analytics forrás
 - [x] GEO: AI-hivatkozó forgalom, AI-botok hozzáférése (`aibots`), kérdés jellegű keresések
 - [x] Technikai SEO: PageSpeed Insights (`pagespeed`), GSC URL-ellenőrzés a top oldalakra
+- [x] Telegram-gombok: jóváhagyás és kiküldés parancs nélkül (`bot`)
 - [ ] Pilot ügyfél
 
 ## Nyitott döntések
