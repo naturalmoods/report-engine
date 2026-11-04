@@ -26,6 +26,8 @@ export interface Bot {
 // - any message in the chat: the reports awaiting sending, with buttons (draftsMessage)
 // - "ask:<id>:<month>": confirmation with the recipients; "yes:<id>:<month>": approve (if draft) + send; "no": nothing
 // - "edt:<id>:<month>": the AI text as an editable message; the reply to it is the new text (regenerate, new preview)
+// - "skp:<id>:<month>": confirmation; "rmv:<id>:<month>": the unsent report row is deleted, so it leaves the list
+//   (the data stays, `report <month> --client <id>` makes it again)
 // Only the TELEGRAM_CHAT_ID chat is obeyed. callback_data and the replied message come from the client, so the client id
 // and month are checked against the config and the reports table. Updates are confirmed before handling: a crash loses
 // a press (press again) instead of repeating it every minute; a repeated "yes" is harmless, send does not send a sent report again.
@@ -92,7 +94,7 @@ export async function pollBot(bot: Bot, deps: TgDeps & { timeout?: number } = {}
 
   async function press(data: string) {
     const [action, id, month] = data.split(":");
-    if (action === "no") return void (await say("Rendben, nem küldöm ki."));
+    if (action === "no") return void (await say("Rendben, nem csinálok semmit."));
     const t = await target(id, month);
     if (!t) return;
     const { client } = t;
@@ -106,6 +108,14 @@ export async function pollBot(bot: Bot, deps: TgDeps & { timeout?: number } = {}
       if (t.status === "draft") approve(db, client.id, t.month);
       const r = await send(bot.sendDeps(), client, t.month);
       await say(r === "sent" ? `${client.name} ${t.month}: kiküldve ${client.recipients.length} címzettnek.` : `${client.name} ${t.month}: már ki van küldve.`);
+    } else if (action === "skp") {
+      await say(`${client.name} ${t.month}: kihagyjam ezt a riportot? Nem megy ki, és eltűnik a listából.`, [[
+        { text: "Igen, kihagyom", callback_data: `rmv:${client.id}:${t.month}` },
+        { text: "Mégse", callback_data: "no" },
+      ]]);
+    } else if (action === "rmv") {
+      db.prepare("DELETE FROM reports WHERE client_id = ? AND month = ? AND status != 'sent'").run(client.id, t.month);
+      await say(`${client.name} ${t.month}: kihagyva. Ha mégis kell, a szerveren: report ${t.month} --client ${client.id} --live`);
     } else if (action === "edt") {
       if (t.status !== "draft") return void (await say(`${client.name} ${t.month}: már jóvá van hagyva, nem szerkeszthető.`));
       const dir = join(bot.outDir, client.id, t.month);

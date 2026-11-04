@@ -62,7 +62,7 @@ export const alertAiAccess = (db: Db, sinceEventId: number, deps?: Deps) => aler
 export const maxEventId = (db: Db): number => db.prepare("SELECT coalesce(max(id), 0) FROM events").pluck().get() as number;
 
 // After the report (and on any message to the bot): reports awaiting approval or sending, with the preview link and
-// "Jóváhagyás és küldés" / "Szöveg szerkesztése" buttons per client (src/notify/bot.ts).
+// "Jóváhagyás és küldés" / "Szöveg szerkesztése" / "Kihagyás" buttons per client (src/notify/bot.ts).
 export function draftsMessage(db: Db, clients: Client[], month: string, baseUrl: string | undefined): { text: string; buttons: Keyboard } | undefined {
   const drafts = clients.filter((c) => ["draft", "approved"].includes(db.prepare("SELECT status FROM reports WHERE client_id = ? AND month = ?").pluck().get(c.id, month) as string));
   if (!drafts.length) return undefined;
@@ -73,7 +73,7 @@ export function draftsMessage(db: Db, clients: Client[], month: string, baseUrl:
 // The buttons of one report (src/notify/bot.ts). callback_data is 1-64 bytes (Bot API), the prefixes are equally long;
 // a longer client id gets no button, rather than the whole message failing.
 export const reportButtons = (c: Client, month: string): Keyboard =>
-  [["ask", "Jóváhagyás és küldés"], ["edt", "Szöveg szerkesztése"]]
+  [["ask", "Jóváhagyás és küldés"], ["edt", "Szöveg szerkesztése"], ["skp", "Kihagyás"]]
     .map(([p, label]) => [{ text: `${label}: ${c.name}`, callback_data: `${p}:${c.id}:${month}` }])
     .filter(([b]) => Buffer.byteLength(b.callback_data) <= 64);
 

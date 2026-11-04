@@ -90,7 +90,7 @@ test("dead-man és leállás-üzenet, draft-üzenet előnézeti linkkel", async 
   db.prepare("INSERT INTO source_state (client_id, source, key, value) VALUES ('a-kft', 'delivery', 'preview:2026-09', 'RND')").run();
   const m = draftsMessage(db, [c, { ...c, id: "b", name: "B" }], "2026-09", "https://r.example.hu/");
   assert.ok(m!.text.includes("A Kft: https://r.example.hu/preview/RND/index.html") && !m!.text.includes("B:"));
-  assert.deepEqual(m!.buttons, [[{ text: "Jóváhagyás és küldés: A Kft", callback_data: "ask:a-kft:2026-09" }], [{ text: "Szöveg szerkesztése: A Kft", callback_data: "edt:a-kft:2026-09" }]]);
+  assert.deepEqual(m!.buttons, [[{ text: "Jóváhagyás és küldés: A Kft", callback_data: "ask:a-kft:2026-09" }], [{ text: "Szöveg szerkesztése: A Kft", callback_data: "edt:a-kft:2026-09" }], [{ text: "Kihagyás: A Kft", callback_data: "skp:a-kft:2026-09" }]]);
   assert.equal(draftsMessage(db, [{ ...c, id: "b" }], "2026-09", undefined), undefined);
 });
 
@@ -128,7 +128,7 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   let out = await round({ message: { chat: { id: 42 }, text: "riportok" } });
   assert.equal(calls[1].method, "getUpdates");
   assert.equal(calls[1].body.offset, 101);
-  assert.deepEqual(out[0].reply_markup.inline_keyboard.map((r: any) => r[0].callback_data), ["ask:a-kft:2026-10", "edt:a-kft:2026-10"]);
+  assert.deepEqual(out[0].reply_markup.inline_keyboard.map((r: any) => r[0].callback_data), ["ask:a-kft:2026-10", "edt:a-kft:2026-10", "skp:a-kft:2026-10"]);
   // Foreign chat: answered (no spinner), otherwise ignored; a foreign message gets no answer.
   out = await round(press("yes:a-kft:2026-10", 99), { message: { chat: { id: 99 }, text: "x" } });
   assert.equal(out.length, 0);
@@ -162,7 +162,7 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   out = await round(reply(`Szerkesztés: a-kft 2026-10\nMásold ki...\n\nÖsszefoglaló:\nÚj összefoglaló,\nkét sorban.\nA hónap munkái:\n- Egy\n• Kettő\n\nJavaslatok:\n`));
   assert.deepEqual(regenerated, [{ summary: "Új összefoglaló, két sorban.", workItems: ["Egy", "Kettő"], suggestions: [] }]);
   assert.match(out[0].text, /a szöveg frissítve\. Előnézet: https:\/\/r\.example\.hu\/preview\/RND\/2026-10/);
-  assert.equal(out[0].reply_markup.inline_keyboard.length, 2);
+  assert.equal(out[0].reply_markup.inline_keyboard.length, 3);
   // A reply pointing to another client (forged) or from a foreign chat does nothing.
   out = await round(reply("Összefoglaló:\nx", "Szerkesztés: mas-kft 2026-10"), reply("Összefoglaló:\nx", undefined, 99));
   assert.equal(regenerated.length, 1);
@@ -178,6 +178,19 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   // After approval the text cannot be edited.
   out = await round(press("edt:a-kft:2026-10"));
   assert.match(out[0].text, /már ki van küldve/);
+  // skp: confirmation first, "no" keeps it, "rmv" deletes the unsent report; a sent one cannot be removed (forged rmv).
+  db.prepare("INSERT INTO reports (client_id, month, status) VALUES ('a-kft', '2026-11', 'draft')").run();
+  const count = () => db.prepare("SELECT count(*) FROM reports").pluck().get();
+  out = await round(press("skp:a-kft:2026-11"));
+  assert.match(out[0].text, /kihagyjam/);
+  assert.deepEqual(out[0].reply_markup.inline_keyboard[0].map((b: any) => b.callback_data), ["rmv:a-kft:2026-11", "no"]);
+  out = await round(press("no"));
+  assert.match(out[0].text, /nem csinálok semmit/);
+  assert.equal(count(), 2);
+  out = await round(press("rmv:a-kft:2026-11"), press("rmv:a-kft:2026-10"));
+  assert.match(out[0].text, /kihagyva/);
+  assert.match(out[1].text, /már ki van küldve/);
+  assert.deepEqual(db.prepare("SELECT month, status FROM reports").all(), [{ month: "2026-10", status: "sent" }]);
   // Nothing pending.
   out = await round({ message: { chat: { id: 42 }, text: "riportok" } });
   assert.match(out[0].text, /nincs kiküldésre váró riport/);
