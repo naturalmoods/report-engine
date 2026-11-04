@@ -9,7 +9,7 @@ Havi weboldal-riport egy webügynökség üzemeltetési csomagos ügyfeleinek. N
 ```
 naponta      uptime (5 percenként), collect, backup
 hó 4-én      collect-monthly, report --live   → draft + előnézet emailben
-Telegram     gomb → megerősítés               → jóváhagyás + R2-feltöltés + email az ügyfélnek
+Telegram     szövegszerkesztés (ha kell), gomb → megerősítés → jóváhagyás + R2-feltöltés + email az ügyfélnek
              (vagy kézzel: approve, send)
 ```
 

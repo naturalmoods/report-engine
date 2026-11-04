@@ -1,4 +1,4 @@
-import { mkdirSync, writeFileSync } from "node:fs";
+import { mkdirSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Client } from "../core/config.ts";
 import { registry } from "../sources/registry.ts";
@@ -129,10 +129,10 @@ const AI_MISSING: Record<Exclude<AiStatus, "ok">, string> = {
 };
 
 // Summarizes every enabled source → outDir/<client>/<month>/index.html (the client version), email.json (the email to send) and preview.html
-// (the same with a preview bar, for approval) + reports row (draft, ai_status). AI text only with llm (cli: --live);
-// not stored, every run regenerates it. An existing draft can be overwritten; for an approved or sent report it is an error,
-// and nothing is written.
-export async function generateReport(ctx: Ctx, client: Client, month: string, opts: { now: Date; outDir: string; llm?: Llm }): Promise<string> {
+// (the same with a preview bar, for approval) + reports row (draft, ai_status). AI text only with llm (cli: --live), or opts.ai
+// (the text edited in Telegram, no LLM call); it is saved to ai.json for editing. An existing draft can be overwritten;
+// for an approved or sent report it is an error, and nothing is written.
+export async function generateReport(ctx: Ctx, client: Client, month: string, opts: { now: Date; outDir: string; llm?: Llm; ai?: AiText }): Promise<string> {
   const status = ctx.db.prepare("SELECT status FROM reports WHERE client_id = ? AND month = ?").pluck().get(client.id, month) as string | undefined;
   if (status && status !== "draft") throw new Error(`${client.id} ${month}: a riport már ${LOCKED[status] ?? status}, nem írható felül`);
   const sections: [string, Section | null][] = [];
@@ -140,7 +140,7 @@ export async function generateReport(ctx: Ctx, client: Client, month: string, op
     if (!client.sources[source.id as keyof Client["sources"]]?.enabled) continue;
     sections.push([source.id, await source.summarize(ctx, client, month)]);
   }
-  const ai: AiResult | { status: "skipped" } = opts.llm ? await writeAi(opts.llm, aiInput(client, month, sections)) : { status: "skipped" };
+  const ai: AiResult | { status: "skipped" } = opts.ai ? { status: "ok", text: opts.ai } : opts.llm ? await writeAi(opts.llm, aiInput(client, month, sections)) : { status: "skipped" };
   if (ai.status === "failed") log("warn", "AI-szöveg nem készült", { client: client.id, month, error: ai.error });
   const text = ai.status === "ok" ? ai.text : undefined;
   const preview = [
@@ -164,5 +164,7 @@ export async function generateReport(ctx: Ctx, client: Client, month: string, op
   writeFileSync(join(dir, "preview.html"), renderReport(client, month, sections, { now: opts.now, ai: text, preview, brand }));
   // The email comes from the same data and AI text as the page; send sends this, it does not regenerate.
   writeFileSync(join(dir, "email.json"), JSON.stringify(buildEmail(client, month, sections, text, brand)));
+  if (text) writeFileSync(join(dir, "ai.json"), JSON.stringify(text));
+  else rmSync(join(dir, "ai.json"), { force: true });
   return path;
 }

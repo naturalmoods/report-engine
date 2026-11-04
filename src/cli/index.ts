@@ -1,5 +1,5 @@
 import { parseArgs } from "node:util";
-import { loadClients } from "../core/config.ts";
+import { loadClients, type Client } from "../core/config.ts";
 import { addMonths, budapestDay, previousMonth, today } from "../core/dates.ts";
 import { openDb, type Db } from "../core/db.ts";
 import { loadEnv, sourceEnv } from "../core/env.ts";
@@ -9,10 +9,10 @@ import { withRun } from "../core/runs.ts";
 import { runUptime } from "../sources/uptime/index.ts";
 import { addManual } from "../sources/worklog/index.ts";
 import { registry } from "../sources/registry.ts";
-import { anthropicLlm } from "../report/ai.ts";
+import { anthropicLlm, type AiText } from "../report/ai.ts";
 import { generateReport } from "../report/index.ts";
 import { postalMailer } from "../delivery/email.ts";
-import { approve, send, sendPreview, type Deps } from "../delivery/flow.ts";
+import { approve, send, sendPreview, uploadPreview, type Deps } from "../delivery/flow.ts";
 import { r2Backups, r2Storage } from "../delivery/r2.ts";
 import { restoreBackup, runBackup } from "../core/backup.ts";
 import { alertAiAccess, alertDowntime, alertFailures, alertStale, baseline, crashMessage, draftsMessage, maxEventId } from "../notify/alerts.ts";
@@ -225,7 +225,13 @@ if (command === "status") {
       const e = loadEnv("send");
       return { db, outDir: e.OUT_DIR, store: r2Storage(e), mailer: postalMailer(e), from: e.EMAIL_FROM, baseUrl: e.REPORT_BASE_URL };
     };
-    await pollBot(db, loadClients(env.CONFIG_DIR).clients, sendDeps, process.env.REPORT_BASE_URL).catch((e) => log("warn", "telegram-bot hiba", { reason: (e as Error).message }));
+    // Edited text: the report is regenerated from the stored data without an LLM call, then only the preview is uploaded again (no preview email).
+    const regenerate = async (client: Client, month: string, ai: AiText) => {
+      await generateReport({ db, env }, client, month, { now: new Date(), outDir: env.OUT_DIR, ai });
+      return uploadPreview(sendDeps(), client, month);
+    };
+    const bot = { db, clients: loadClients(env.CONFIG_DIR).clients, outDir: env.OUT_DIR, baseUrl: process.env.REPORT_BASE_URL, sendDeps, regenerate };
+    await pollBot(bot).catch((e) => log("warn", "telegram-bot hiba", { reason: (e as Error).message }));
   }
 } else if (command === "backup") {
   // cli backup: SQLite online backup → gzip → R2_BUCKET_BACKUPS/report-engine-YYYY-MM-DD.db.gz, then deletion per the retention rule.

@@ -28,15 +28,15 @@ export async function tgCall(method: string, body: object, deps: TgDeps = {}, ti
 }
 
 // Never throws: on missing TELEGRAM_* variables or on error it warns in the log, the command keeps running.
-// Every text goes through the scrubber. With buttons: an inline keyboard under the message (src/notify/bot.ts handles the presses). True if it was sent.
-export async function notify(text: string, deps: TgDeps = {}, buttons?: Keyboard): Promise<boolean> {
+// Every text goes through the scrubber. markup: inline buttons under the message, or a forced reply (src/notify/bot.ts handles both). True if it was sent.
+export async function notify(text: string, deps: TgDeps = {}, markup?: Keyboard | { force_reply: true }): Promise<boolean> {
   try {
     const env = sourceEnv("telegram", deps.env);
     await tgCall("sendMessage", {
       chat_id: env.TELEGRAM_CHAT_ID,
       text: scrub(clip(text)),
       disable_web_page_preview: true,
-      ...(buttons && { reply_markup: { inline_keyboard: buttons } }),
+      ...(markup && { reply_markup: Array.isArray(markup) ? { inline_keyboard: markup } : markup }),
     }, deps);
     return true;
   } catch (e) {

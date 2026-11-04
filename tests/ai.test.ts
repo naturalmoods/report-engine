@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadClients } from "../src/core/config.ts";
@@ -105,4 +105,19 @@ test("ai: magyar számformátum felismerése", () => {
 test("ai: --live env-változói csak név szerint szerepelnek a hibában", () => {
   assert.throws(() => sourceEnv("ai", { ANTHROPIC_API_KEY: "sk-ant-titkos" }), (e: Error) => /LLM_MODEL/.test(e.message) && !e.message.includes("sk-ant"));
   assert.throws(() => sourceEnv("ai", {}), /ANTHROPIC_API_KEY, LLM_MODEL/);
+});
+
+test("ai: szerkesztett szöveg (opts.ai) → LLM-hívás nélkül a riportba és az ai.json-ba; AI nélküli újrafuttatás törli az ai.json-t", async () => {
+  const db = openDb(":memory:");
+  const outDir = mkdtempSync(join(tmpdir(), "ai-"));
+  const llm = fake(GOOD);
+  const ai = { summary: "Kézzel írt összefoglaló.", workItems: ["Kézi pont"], suggestions: [] };
+  const path = await generateReport({ db, env: {} }, client, "2026-09", { outDir, now: NOW, llm, ai });
+  assert.equal(llm.calls.length, 0);
+  assert.ok(readFileSync(path, "utf8").includes("Kézzel írt összefoglaló."));
+  assert.ok(JSON.parse(readFileSync(path.replace("index.html", "email.json"), "utf8")).text.includes("Kézi pont"));
+  assert.deepEqual(JSON.parse(readFileSync(path.replace("index.html", "ai.json"), "utf8")), ai);
+  assert.equal(db.prepare("SELECT ai_status FROM reports").pluck().get(), "ok");
+  await generateReport({ db, env: {} }, client, "2026-09", { outDir, now: NOW });
+  assert.ok(!existsSync(path.replace("index.html", "ai.json")));
 });

@@ -82,6 +82,13 @@ export async function sendPreview(d: Deps, client: Client, month: string, to: st
   return url;
 }
 
+// Only the upload of the (regenerated) preview, without the preview email: after a Telegram edit. Same link as sendPreview.
+export async function uploadPreview(d: Deps, client: Client, month: string): Promise<string> {
+  const path = previewPath(secret(d.db, client.id, `preview:${month}`, true));
+  await d.store.put(path, files(d, client.id, month).read("preview.html"), "no-store");
+  return join_(d.baseUrl, path);
+}
+
 // Send: approved only. Upload (idempotent) → email to all recipients in one letter (recipients see each other:
 // colleagues of the same client; one call, so no partial delivery) → sent only after success.
 // If the email fails, the status stays approved, rerunning is safe. In sent state it does not send again.

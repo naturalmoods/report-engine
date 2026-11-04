@@ -15,6 +15,7 @@
 - [x] GEO: AI-hivatkozó forgalom, AI-botok hozzáférése (`aibots`), kérdés jellegű keresések
 - [x] Technikai SEO: PageSpeed Insights (`pagespeed`), GSC URL-ellenőrzés a top oldalakra
 - [x] Telegram-gombok: jóváhagyás és kiküldés parancs nélkül (`bot`)
+- [x] AI-szöveg szerkesztése Telegramból küldés előtt (`ai.json`)
 - [ ] Pilot ügyfél
 
 ## Nyitott döntések

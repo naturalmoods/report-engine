@@ -10,7 +10,7 @@ import { openDb } from "../src/core/db.ts";
 import type { BackupStore } from "../src/delivery/r2.ts";
 import { alertDowntime, alertFailures, alertStale, baseline, draftsMessage } from "../src/notify/alerts.ts";
 import { clip, notify } from "../src/notify/telegram.ts";
-import { pollBot } from "../src/notify/bot.ts";
+import { parseAiText, pollBot } from "../src/notify/bot.ts";
 
 const ENV = { TELEGRAM_BOT_TOKEN: "tok-123456", TELEGRAM_CHAT_ID: "42" };
 const sent: any[] = [];
@@ -89,7 +89,7 @@ test("dead-man és leállás-üzenet, draft-üzenet előnézeti linkkel", async 
   db.prepare("INSERT INTO source_state (client_id, source, key, value) VALUES ('a-kft', 'delivery', 'preview:2026-09', 'RND')").run();
   const m = draftsMessage(db, [c, { ...c, id: "b", name: "B" }], "2026-09", "https://r.example.hu/");
   assert.ok(m!.text.includes("A Kft: https://r.example.hu/preview/RND/index.html") && !m!.text.includes("B:"));
-  assert.deepEqual(m!.buttons, [[{ text: "Jóváhagyás és küldés: A Kft", callback_data: "ask:a-kft:2026-09" }]]);
+  assert.deepEqual(m!.buttons, [[{ text: "Jóváhagyás és küldés: A Kft", callback_data: "ask:a-kft:2026-09" }], [{ text: "Szöveg szerkesztése: A Kft", callback_data: "edt:a-kft:2026-09" }]]);
   assert.equal(draftsMessage(db, [{ ...c, id: "b" }], "2026-09", undefined), undefined);
 });
 
@@ -103,6 +103,9 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   writeFileSync(join(outDir, "a-kft", "2026-10", "index.html"), "<p>riport</p>");
   const mails: any[] = [];
   const sendDeps = () => ({ db, outDir, store: { put: async () => {} }, mailer: { send: async (m: any) => void mails.push(m) }, from: "f@x.hu", baseUrl: "https://r.example.hu" });
+  const regenerated: any[] = [];
+  const regenerate = async (_c: any, month: string, ai: any) => (regenerated.push(ai), `https://r.example.hu/preview/RND/${month}`);
+  writeFileSync(join(outDir, "a-kft", "2026-10", "ai.json"), JSON.stringify({ summary: "Régi összefoglaló.", workItems: ["Frissítés"], suggestions: [] }));
   const calls: { method: string; body: any }[] = [];
   let queue: any[] = [];
   const tg = (async (url: string, init: any) => {
@@ -114,7 +117,7 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   const round = async (...updates: any[]) => {
     calls.length = 0;
     queue = updates.map((u, i) => ({ update_id: 100 + i, ...u }));
-    await pollBot(db, [c], sendDeps as any, "https://r.example.hu", { env: ENV, fetch: tg, timeout: 1 });
+    await pollBot({ db, clients: [c], outDir, baseUrl: "https://r.example.hu", sendDeps: sendDeps as any, regenerate }, { env: ENV, fetch: tg, timeout: 1 });
     return calls.filter((x) => x.method === "sendMessage").map((x) => x.body);
   };
   const press = (data: string, chat = 42) => ({ callback_query: { id: `q-${data}`, data, message: { chat: { id: chat } } } });
@@ -123,7 +126,7 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   let out = await round({ message: { chat: { id: 42 }, text: "riportok" } });
   assert.equal(calls[1].method, "getUpdates");
   assert.equal(calls[1].body.offset, 101);
-  assert.deepEqual(out[0].reply_markup.inline_keyboard, [[{ text: "Jóváhagyás és küldés: A Kft", callback_data: "ask:a-kft:2026-10" }]]);
+  assert.deepEqual(out[0].reply_markup.inline_keyboard.map((r: any) => r[0].callback_data), ["ask:a-kft:2026-10", "edt:a-kft:2026-10"]);
   // Foreign chat: answered (no spinner), otherwise ignored; a foreign message gets no answer.
   out = await round(press("yes:a-kft:2026-10", 99), { message: { chat: { id: 99 }, text: "x" } });
   assert.equal(out.length, 0);
@@ -137,6 +140,23 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   // Forged data: unknown client, bad month.
   out = await round(press("yes:mas-kft:2026-10"), press("yes:a-kft:2026-13"));
   assert.ok(out.every((m) => m.text.includes("nincs ilyen riport")));
+  // edt: the stored text as a forced-reply message; the reply regenerates the report.
+  out = await round(press("edt:a-kft:2026-10"));
+  assert.deepEqual(out[0].reply_markup, { force_reply: true });
+  assert.ok(out[0].text.startsWith("Szerkesztés: a-kft 2026-10\n") && out[0].text.includes("Összefoglaló:\nRégi összefoglaló.\n\nA hónap munkái:\n- Frissítés"));
+  const editMsg = out[0].text;
+  const reply = (text: string, head = editMsg, chat = 42) => ({ message: { chat: { id: chat }, text, reply_to_message: { text: head } } });
+  out = await round(reply("csak szöveg fejléc nélkül"));
+  assert.match(out[0].text, /Nem mentettem: nem találom a fejléceket/);
+  out = await round(reply(`Szerkesztés: a-kft 2026-10\nMásold ki...\n\nÖsszefoglaló:\nÚj összefoglaló,\nkét sorban.\nA hónap munkái:\n- Egy\n• Kettő\n\nJavaslatok:\n`));
+  assert.deepEqual(regenerated, [{ summary: "Új összefoglaló, két sorban.", workItems: ["Egy", "Kettő"], suggestions: [] }]);
+  assert.match(out[0].text, /a szöveg frissítve\. Előnézet: https:\/\/r\.example\.hu\/preview\/RND\/2026-10/);
+  assert.equal(out[0].reply_markup.inline_keyboard.length, 2);
+  // A reply pointing to another client (forged) or from a foreign chat does nothing.
+  out = await round(reply("Összefoglaló:\nx", "Szerkesztés: mas-kft 2026-10"), reply("Összefoglaló:\nx", undefined, 99));
+  assert.equal(regenerated.length, 1);
+  assert.match(out[0].text, /nincs ilyen riport/);
+  assert.equal(out.length, 1);
   // yes: approve + send; a second press does not send again.
   out = await round(press("yes:a-kft:2026-10"), press("yes:a-kft:2026-10"));
   assert.equal(mails.length, 1);
@@ -144,9 +164,18 @@ test("telegram-bot: lista üzenetre, megerősítés, jóváhagyás + küldés, i
   assert.equal(db.prepare("SELECT status FROM reports").pluck().get(), "sent");
   assert.match(out[0].text, /kiküldve 1 címzettnek/);
   assert.match(out[1].text, /már ki van küldve/);
+  // After approval the text cannot be edited.
+  out = await round(press("edt:a-kft:2026-10"));
+  assert.match(out[0].text, /már ki van küldve/);
   // Nothing pending.
   out = await round({ message: { chat: { id: 42 }, text: "riportok" } });
   assert.match(out[0].text, /nincs kiküldésre váró riport/);
+});
+
+test("szerkesztett AI-szöveg: túl sok pont és üres összefoglaló hiba, kis- és nagybetű a fejlécben mindegy", () => {
+  assert.throws(() => parseAiText("Összefoglaló:\n\nJavaslatok:\n- a"), /üres az összefoglaló/);
+  assert.throws(() => parseAiText(`Összefoglaló:\nx\nJavaslatok:\n${"- j\n".repeat(4)}`), /legfeljebb 3/);
+  assert.deepEqual(parseAiText("összefoglaló:\nx\nA HÓNAP MUNKÁI:\n-   a  "), { summary: "x", workItems: ["a"], suggestions: [] });
 });
 
 const names = (days: string[]) => days.map(backupKey);

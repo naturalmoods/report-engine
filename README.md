@@ -9,7 +9,7 @@ Monthly website reports for a web agency's maintenance clients. Collects data da
 ```
 daily        uptime (every 5 min), collect, backup
 4th of month collect-monthly, report --live   → draft + preview email
-Telegram     button → confirm                 → approve + R2 upload + email to the client
+Telegram     edit text (optional), button → confirm → approve + R2 upload + email to the client
              (or by hand: approve, send)
 ```
 

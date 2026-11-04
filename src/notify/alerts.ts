@@ -61,15 +61,20 @@ export const alertAiAccess = (db: Db, sinceEventId: number, deps?: Deps) => aler
 
 export const maxEventId = (db: Db): number => db.prepare("SELECT coalesce(max(id), 0) FROM events").pluck().get() as number;
 
-// After the report (and on any message to the bot): reports awaiting approval or sending, with the preview link and a
-// "Jóváhagyás és küldés" button per client (src/notify/bot.ts asks for confirmation before sending).
+// After the report (and on any message to the bot): reports awaiting approval or sending, with the preview link and
+// "Jóváhagyás és küldés" / "Szöveg szerkesztése" buttons per client (src/notify/bot.ts).
 export function draftsMessage(db: Db, clients: Client[], month: string, baseUrl: string | undefined): { text: string; buttons: Keyboard } | undefined {
   const drafts = clients.filter((c) => ["draft", "approved"].includes(db.prepare("SELECT status FROM reports WHERE client_id = ? AND month = ?").pluck().get(c.id, month) as string));
   if (!drafts.length) return undefined;
   const line = (c: Client) => `- ${c.name}: ${(baseUrl && previewUrl(db, baseUrl, c.id, month)) || "nincs előnézeti link"}`;
-  // callback_data is 1-64 bytes (Bot API); a longer client id gets no button, rather than the whole message failing.
-  const buttons = drafts.map((c) => [{ text: `Jóváhagyás és küldés: ${c.name}`, callback_data: `ask:${c.id}:${month}` }]).filter(([b]) => Buffer.byteLength(b.callback_data) <= 64);
-  return { text: `report-engine: ${month} riportok kiküldésre várnak\n${drafts.map(line).join("\n")}`, buttons };
+  return { text: `report-engine: ${month} riportok kiküldésre várnak\n${drafts.map(line).join("\n")}`, buttons: drafts.flatMap((c) => reportButtons(c, month)) };
 }
+
+// The buttons of one report (src/notify/bot.ts). callback_data is 1-64 bytes (Bot API), the prefixes are equally long;
+// a longer client id gets no button, rather than the whole message failing.
+export const reportButtons = (c: Client, month: string): Keyboard =>
+  [["ask", "Jóváhagyás és küldés"], ["edt", "Szöveg szerkesztése"]]
+    .map(([p, label]) => [{ text: `${label}: ${c.name}`, callback_data: `${p}:${c.id}:${month}` }])
+    .filter(([b]) => Buffer.byteLength(b.callback_data) <= 64);
 
 export const crashMessage = (command: string, e: unknown): string => `report-engine, ${command}: a parancs leállt: ${first(e instanceof Error ? e.message : String(e))}`;
